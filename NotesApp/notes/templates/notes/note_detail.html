@@ -1,39 +1,52 @@
 {% extends "notes/base.html" %}
 
+{% load note_tags %}
+
 {% block title %}{{ note.title }}{% endblock %}
 
 {% block content %}
-<h1>{{ note.title }}</h1>
-<p>{{ note.created_at|date:"j M Y" }}</p>
-
-{{ note.body|linebreaks }}
-<form method="post" action="{% url 'note_summarize' note.pk %}">
-  {% csrf_token %}
-  <button type="submit">Summarize</button>
-</form>
-{% if note.summary %}
-  <div class="box"><strong>Summary</strong>{{ note.summary|linebreaks }}</div>
-{% endif %}
-
-<form method="post" action="{% url 'note_ask' note.pk %}" class="box">
-  {% csrf_token %}
-  <label for="question">Ask about this note</label>
-  <input type="text" name="question" id="question" maxlength="300" required value="{{ question }}">
-  <button type="submit">Ask</button>
-  {% if answer %}
-    <p><strong>Answer</strong></p>
-    {{ answer|linebreaks }}
+<article class="paper page">
+  <div class="actions">
+    <a class="back" href="{% url 'note_list' %}">{% include "notes/icon.html" with name="back" %} All notes</a>
+    <a class="button secondary" href="{% url 'note_edit' note.pk %}">{% include "notes/icon.html" with name="edit" %} Edit</a>
+    <a class="delete" href="{% url 'note_delete' note.pk %}">{% include "notes/icon.html" with name="trash" %} Delete</a>
+  </div>
+  <time datetime="{{ note.created_at|date:'c' }}">{% include "notes/icon.html" with name="calendar" %} {{ note.created_at|date:"j M Y" }}</time>
+  <h1>{{ note.title }}</h1>
+  {% if note.tags %}
+    <ul class="tags" aria-label="Tags: {{ note.tags }}">
+      {% for tag in note.tags|tag_list %}
+        <li>{{ tag }}</li>
+      {% endfor %}
+    </ul>
   {% endif %}
-</form>
-
-<form method="post" action="{% url 'note_tags' note.pk %}">
-  {% csrf_token %}
-  <button type="submit">Suggest Tags</button>
-</form>
-{% if note.tags %}
-  <p class="box"><strong>Tags</strong> {{ note.tags }}</p>
-{% endif %}
-
-<a href="{% url 'note_edit' note.pk %}">Edit</a>
-<a href="{% url 'note_delete' note.pk %}">Delete</a>
+  <div class="prose">{{ note.body|linebreaks }}</div>
+  <section class="tools">
+    <h2>{% include "notes/icon.html" with name="sparkles" %} Note assistant</h2>
+    <div class="actions">
+      <form method="post" action="{% url 'note_summarize' note.pk %}">
+        {% csrf_token %}
+        <button class="secondary">{% include "notes/icon.html" with name="sparkles" %} Summarize</button>
+      </form>
+      <form method="post" action="{% url 'note_tags' note.pk %}">
+        {% csrf_token %}
+        <button class="secondary">{% include "notes/icon.html" with name="tags" %} Suggest Tags</button>
+      </form>
+    </div>
+    {% if note.summary %}
+      <div class="result"><strong>{% include "notes/icon.html" with name="sparkles" %} Summary</strong>{{ note.summary|linebreaks }}</div>
+    {% endif %}
+    <form method="post" action="{% url 'note_ask' note.pk %}">
+      {% csrf_token %}
+      <label for="question">Ask about this note</label>
+      <div class="row">
+        <input type="text" name="question" id="question" maxlength="300" required value="{{ question }}" placeholder="Type a question…">
+        <button>{% include "notes/icon.html" with name="chat" %} Ask</button>
+      </div>
+      {% if answer %}
+        <div class="result answer"><strong>{% include "notes/icon.html" with name="chat" %} Answer</strong>{{ answer|linebreaks }}</div>
+      {% endif %}
+    </form>
+  </section>
+</article>
 {% endblock %}

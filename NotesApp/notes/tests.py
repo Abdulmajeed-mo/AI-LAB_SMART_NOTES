@@ -21,6 +21,13 @@ class NoteTests(TestCase):
         response = self.client.get(reverse("note_detail", args=[self.note.pk]))
         self.assertContains(response, "A list keeps items in order.")
 
+    def test_detail_displays_separate_escaped_tags(self):
+        self.note.tags = "Python, <b>lists</b>"
+        self.note.save()
+        response = self.client.get(reverse("note_detail", args=[self.note.pk]))
+        self.assertContains(response, "<li>Python</li>")
+        self.assertContains(response, "<li>&lt;b&gt;lists&lt;/b&gt;</li>")
+
     def test_can_create_a_note(self):
         self.client.post(reverse("note_create"), {"title": "Django", "body": "A web framework."})
         self.assertTrue(Note.objects.filter(title="Django").exists())
