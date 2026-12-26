@@ -1,5 +1,8 @@
 from django.shortcuts import get_object_or_404, redirect, render
 from django.db.models import Q
+from django.views.decorators.http import require_POST
+
+from .ai import ask_ai
 from .forms import NoteForm
 from .models import Note
 
@@ -22,6 +25,14 @@ def note_list(request):
 def note_detail(request, pk):
     note = get_object_or_404(Note, pk=pk)
     return render(request, "notes/note_detail.html", {"note": note})
+
+
+@require_POST
+def note_summarize(request, pk):
+    note = get_object_or_404(Note, pk=pk)
+    note.summary = ask_ai(f"Briefly summarize this note.\n<note>{note.body}</note>")
+    note.save(update_fields=["summary"])
+    return redirect("note_detail", pk=pk)
 
 
 def note_create(request):

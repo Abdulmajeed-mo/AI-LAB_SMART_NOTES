@@ -1,4 +1,7 @@
-from django.test import TestCase
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from django.test import TestCase, override_settings
 from django.urls import reverse
 
 from .models import Note
@@ -54,3 +57,38 @@ class NoteTests(TestCase):
 
         self.assertFalse(Note.objects.filter(pk=self.note.pk).exists())
         self.assertRedirects(response, reverse("note_list"))
+
+
+@override_settings(AI_PRACTICE_MODE=True)
+class AITests(TestCase):
+    def setUp(self):
+        self.note = Note.objects.create(title="Lists", body="Lists keep items in order.")
+        client = patch("notes.ai.anthropic.Anthropic")
+        self.addCleanup(client.stop)
+        self.api = client.start()
+        self.messages = self.api.return_value.messages
+
+    def url(self, name):
+        return reverse(name, args=[self.note.pk])
+
+
+class SummaryTests(AITests):
+    def test_practice_summary_is_saved_and_displayed(self):
+        url = self.url("note_summarize")
+        self.assertEqual(self.client.get(url).status_code, 405)
+        response = self.client.post(url, follow=True)
+        self.note.refresh_from_db()
+        self.assertIn("Practice mode", self.note.summary)
+        self.assertContains(response, self.note.summary)
+        self.api.assert_not_called()
+
+    @override_settings(AI_PRACTICE_MODE=False, AI_MODEL="test-model")
+    def test_summary_uses_configured_model_and_text_blocks(self):
+        self.messages.create.return_value = SimpleNamespace(
+            stop_reason="end_turn",
+            content=[SimpleNamespace(type="text", text="Ordered items.")],
+        )
+        self.client.post(self.url("note_summarize"))
+        self.note.refresh_from_db()
+        self.assertEqual(self.note.summary, "Ordered items.")
+        self.assertEqual(self.messages.create.call_args.kwargs["model"], "test-model")
