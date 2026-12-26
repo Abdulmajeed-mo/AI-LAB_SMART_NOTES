@@ -39,3 +39,18 @@ class NoteTests(TestCase):
         self.note.refresh_from_db()
         self.assertEqual(self.note.title, "Updated")
         self.assertEqual(self.note.body, "New body.")
+
+    def test_delete_get_escapes_title_and_keeps_note(self):
+        self.note.title = "<b>Test</b>"
+        self.note.save()
+        response = self.client.get(reverse("note_delete", args=[self.note.pk]))
+
+        self.assertContains(response, "&lt;b&gt;Test&lt;/b&gt;")
+        self.assertNotContains(response, self.note.title)
+        self.assertTrue(Note.objects.filter(pk=self.note.pk).exists())
+
+    def test_delete_post_deletes_note_and_redirects(self):
+        response = self.client.post(reverse("note_delete", args=[self.note.pk]))
+
+        self.assertFalse(Note.objects.filter(pk=self.note.pk).exists())
+        self.assertRedirects(response, reverse("note_list"))
