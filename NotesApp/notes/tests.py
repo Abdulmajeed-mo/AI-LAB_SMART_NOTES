@@ -124,3 +124,30 @@ class ErrorTests(AITests):
             ai.get_text(SimpleNamespace(stop_reason="max_tokens"))
         with self.assertRaises(ai.AIError):
             ai.get_text(SimpleNamespace(stop_reason="end_turn", content=[]))
+
+
+class QuestionTests(AITests):
+    def test_question_requires_post_and_valid_length(self):
+        url = self.url("note_ask")
+        self.assertEqual(self.client.get(url).status_code, 405)
+        for question in ["  ", "x" * 301]:
+            response = self.client.post(url, {"question": question}, follow=True)
+            self.assertContains(response, "1 to 300 characters")
+        response = self.client.post(url, {"question": "x" * 300})
+        self.assertContains(response, "Practice mode")
+        self.api.assert_not_called()
+
+    @patch("notes.views.ask_ai", return_value="<script>bad()</script>")
+    def test_question_includes_note_and_escapes_answer(self, ask):
+        response = self.client.post(self.url("note_ask"), {"question": "What order?"})
+        prompt = ask.call_args.args[0]
+        self.assertIn(f"<note>{self.note.body}</note>", prompt)
+        self.assertIn("only the note", prompt)
+        self.assertIn("What order?", prompt)
+        self.assertContains(response, "&lt;script&gt;bad()&lt;/script&gt;")
+        self.assertNotContains(response, "<script>bad()")
+
+    @patch("notes.views.ask_ai", side_effect=ai.AIError("Please try again."))
+    def test_question_error(self, ask):
+        response = self.client.post(self.url("note_ask"), {"question": "Why?"}, follow=True)
+        self.assertContains(response, "Please try again.")

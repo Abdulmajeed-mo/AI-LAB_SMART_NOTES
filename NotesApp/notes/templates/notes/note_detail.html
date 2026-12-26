@@ -15,6 +15,17 @@
   <div class="box"><strong>Summary</strong>{{ note.summary|linebreaks }}</div>
 {% endif %}
 
+<form method="post" action="{% url 'note_ask' note.pk %}" class="box">
+  {% csrf_token %}
+  <label for="question">Ask about this note</label>
+  <input type="text" name="question" id="question" maxlength="300" required value="{{ question }}">
+  <button type="submit">Ask</button>
+  {% if answer %}
+    <p><strong>Answer</strong></p>
+    {{ answer|linebreaks }}
+  {% endif %}
+</form>
+
 <a href="{% url 'note_edit' note.pk %}">Edit</a>
 <a href="{% url 'note_delete' note.pk %}">Delete</a>
 {% endblock %}
