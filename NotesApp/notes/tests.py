@@ -1,9 +1,11 @@
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
+import anthropic
 from django.test import TestCase, override_settings
 from django.urls import reverse
 
+from . import ai
 from .models import Note
 
 
@@ -92,3 +94,33 @@ class SummaryTests(AITests):
         self.note.refresh_from_db()
         self.assertEqual(self.note.summary, "Ordered items.")
         self.assertEqual(self.messages.create.call_args.kwargs["model"], "test-model")
+
+
+@override_settings(AI_PRACTICE_MODE=False)
+class ErrorTests(AITests):
+    def test_service_errors_preserve_summary_and_hide_details(self):
+        self.note.summary = "Keep this"
+        self.note.save()
+        for error, message in [
+            (anthropic.AuthenticationError, "authentication failed"),
+            (anthropic.RateLimitError, "Too many"),
+            (anthropic.APIStatusError, "service returned an error"),
+            (anthropic.APIConnectionError, "Could not connect"),
+        ]:
+            with self.subTest(error=error):
+                if error is anthropic.APIConnectionError:
+                    failure = error(request=Mock(), message="private details")
+                else:
+                    failure = error("private details", response=Mock(), body=None)
+                self.messages.create.side_effect = failure
+                response = self.client.post(self.url("note_summarize"), follow=True)
+                self.assertContains(response, message, count=1)
+                self.assertNotContains(response, "private details")
+                self.note.refresh_from_db()
+                self.assertEqual(self.note.summary, "Keep this")
+
+    def test_incomplete_and_empty_responses_are_rejected(self):
+        with self.assertRaises(ai.AIError):
+            ai.get_text(SimpleNamespace(stop_reason="max_tokens"))
+        with self.assertRaises(ai.AIError):
+            ai.get_text(SimpleNamespace(stop_reason="end_turn", content=[]))

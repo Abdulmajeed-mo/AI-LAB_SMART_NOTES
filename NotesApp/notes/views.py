@@ -1,8 +1,9 @@
+from django.contrib import messages
 from django.shortcuts import get_object_or_404, redirect, render
 from django.db.models import Q
 from django.views.decorators.http import require_POST
 
-from .ai import ask_ai
+from .ai import AIError, ask_ai
 from .forms import NoteForm
 from .models import Note
 
@@ -30,8 +31,11 @@ def note_detail(request, pk):
 @require_POST
 def note_summarize(request, pk):
     note = get_object_or_404(Note, pk=pk)
-    note.summary = ask_ai(f"Briefly summarize this note.\n<note>{note.body}</note>")
-    note.save(update_fields=["summary"])
+    try:
+        note.summary = ask_ai(f"Briefly summarize this note.\n<note>{note.body}</note>")
+        note.save(update_fields=["summary"])
+    except AIError as exc:
+        messages.error(request, str(exc))
     return redirect("note_detail", pk=pk)
 
 
