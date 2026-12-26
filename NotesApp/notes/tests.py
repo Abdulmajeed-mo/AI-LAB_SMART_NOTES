@@ -28,3 +28,14 @@ class NoteTests(TestCase):
 
         self.assertContains(response, "Shopping")
         self.assertNotContains(response, "Python lists")
+
+    def test_can_edit_a_note(self):
+        url = reverse("note_edit", args=[self.note.pk])
+        self.assertContains(self.client.get(url), self.note.title)
+
+        response = self.client.post(url, {"title": "Updated", "body": "New body."})
+
+        self.assertRedirects(response, reverse("note_detail", args=[self.note.pk]))
+        self.note.refresh_from_db()
+        self.assertEqual(self.note.title, "Updated")
+        self.assertEqual(self.note.body, "New body.")
