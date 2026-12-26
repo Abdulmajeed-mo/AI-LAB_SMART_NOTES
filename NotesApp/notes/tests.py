@@ -151,3 +151,35 @@ class QuestionTests(AITests):
     def test_question_error(self, ask):
         response = self.client.post(self.url("note_ask"), {"question": "Why?"}, follow=True)
         self.assertContains(response, "Please try again.")
+
+
+class TagTests(AITests):
+    def test_practice_tags_are_saved_and_displayed(self):
+        url = self.url("note_tags")
+        self.assertEqual(self.client.get(url).status_code, 405)
+        self.assertEqual(ai.suggest_tags(self.note.body), ["practice", "mode"])
+        response = self.client.post(url, follow=True)
+        self.note.refresh_from_db()
+        self.assertEqual(self.note.tags, "practice, mode")
+        self.assertContains(response, "practice, mode")
+        self.api.assert_not_called()
+
+    @override_settings(AI_PRACTICE_MODE=False)
+    def test_structured_tags(self):
+        self.messages.parse.return_value = SimpleNamespace(
+            stop_reason="end_turn", parsed_output=ai.TagSuggestions(tags=["lists", "order"])
+        )
+        self.client.post(self.url("note_tags"))
+        self.assertIs(self.messages.parse.call_args.kwargs["output_format"], ai.TagSuggestions)
+        self.note.refresh_from_db()
+        self.assertEqual(self.note.tags, "lists, order")
+
+    @override_settings(AI_PRACTICE_MODE=False)
+    def test_missing_output_preserves_tags(self):
+        self.note.tags = "original"
+        self.note.save()
+        self.messages.parse.return_value = SimpleNamespace(stop_reason="end_turn", parsed_output=None)
+        response = self.client.post(self.url("note_tags"), follow=True)
+        self.assertContains(response, "incomplete")
+        self.note.refresh_from_db()
+        self.assertEqual(self.note.tags, "original")

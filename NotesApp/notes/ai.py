@@ -2,6 +2,7 @@ from contextlib import contextmanager
 
 import anthropic
 from django.conf import settings
+from pydantic import BaseModel
 
 
 class AIError(Exception):
@@ -46,3 +47,27 @@ def ask_ai(prompt):
             messages=[{"role": "user", "content": prompt}],
         )
         return get_text(response)
+
+
+class TagSuggestions(BaseModel):
+    tags: list[str]
+
+
+def suggest_tags(body):
+    if settings.AI_PRACTICE_MODE:
+        return ["practice", "mode"]
+
+    prompt = f"Suggest 1 to 5 short tags for this note.\n<note>{body}</note>"
+    with handle_ai_errors():
+        response = anthropic.Anthropic().messages.parse(
+            model=settings.AI_MODEL,
+            max_tokens=256,
+            messages=[{"role": "user", "content": prompt}],
+            output_format=TagSuggestions,
+        )
+        if response.stop_reason != "end_turn" or response.parsed_output is None:
+            raise AIError("The tag suggestions were incomplete. Please try again.")
+        tags = [tag.strip() for tag in response.parsed_output.tags if tag.strip()]
+        if not tags or len(", ".join(tags)) > 200:
+            raise AIError("The suggested tags were invalid. Please try again.")
+        return tags
