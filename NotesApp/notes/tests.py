@@ -1,3 +1,4 @@
+import json
 from io import StringIO
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -54,6 +55,19 @@ class NoteTests(TestCase):
         self.assertEqual(self.note.title, "Updated")
         self.assertEqual(self.note.body, "New body.")
 
+    def test_edit_warns_about_saved_ai_results_only_when_body_changes(self):
+        self.note.summary = "Old summary"
+        self.note.tags = "lists"
+        self.note.save()
+        url = reverse("note_edit", args=[self.note.pk])
+        data = {"title": "Renamed", "body": self.note.body}
+        self.assertNotContains(self.client.post(url, data, follow=True), "out of date")
+        data["body"] = "Different topic"
+        response = self.client.post(url, data, follow=True)
+        self.assertContains(response, "out of date")
+        self.note.refresh_from_db()
+        self.assertEqual((self.note.summary, self.note.tags), ("Old summary", "lists"))
+
     def test_delete_get_escapes_title_and_keeps_note(self):
         self.note.title = "<b>Test</b>"
         self.note.save()
@@ -73,6 +87,9 @@ class NoteTests(TestCase):
 @override_settings(AI_PRACTICE_MODE=True)
 class AITests(TestCase):
     def setUp(self):
+        endpoint = patch.dict("os.environ", ANTHROPIC_BASE_URL="")
+        endpoint.start()
+        self.addCleanup(endpoint.stop)
         self.note = Note.objects.create(title="Lists", body="Lists keep items in order.")
         client = patch("notes.ai.anthropic.Anthropic")
         self.addCleanup(client.stop)
@@ -161,8 +178,9 @@ class QuestionTests(AITests):
 
     @patch("notes.views.ask_ai", side_effect=ai.AIError("Please try again."))
     def test_question_error(self, ask):
-        response = self.client.post(self.url("note_ask"), {"question": "Why?"}, follow=True)
+        response = self.client.post(self.url("note_ask"), {"question": 'Why "lists"?'}, follow=True)
         self.assertContains(response, "Please try again.")
+        self.assertContains(response, 'value="Why &quot;lists&quot;?"')
 
 
 class TagTests(AITests):
@@ -195,6 +213,82 @@ class TagTests(AITests):
         self.assertContains(response, "incomplete")
         self.note.refresh_from_db()
         self.assertEqual(self.note.tags, "original")
+
+
+@override_settings(AI_PRACTICE_MODE=False, AI_MODEL="gemma4:e2b")
+class LocalOllamaTests(AITests):
+    def setUp(self):
+        super().setUp()
+        endpoint = patch.dict("os.environ", ANTHROPIC_BASE_URL="http://localhost:11434/")
+        endpoint.start()
+        self.addCleanup(endpoint.stop)
+        connection = patch("notes.ai.HTTPConnection")
+        self.connection = connection.start().return_value
+        self.addCleanup(connection.stop)
+        self.response = self.connection.getresponse.return_value
+        self.response.status = 200
+        self.note.tags = "practice, mode"
+        self.note.save()
+
+    def test_local_phrase_can_span_separate_sentences(self):
+        self.note.body = "The website is in progress. The first version is due on 20 March."
+        self.note.save()
+        self.assertIn("20 March", ai.search_notes("first version of the website"))
+        self.assertEqual(ai.search_notes("first version of the book"), "No matching notes.")
+
+    def test_valid_tags_replace_practice_tags(self):
+        self.response.read.return_value = json.dumps({
+            "done": True, "done_reason": "stop",
+            "message": {"content": '{"tags":[" #Lists ", "lists", "", "order"]}'},
+        })
+        self.client.post(self.url("note_tags"))
+        self.note.refresh_from_db()
+        self.assertEqual(self.note.tags, "Lists, order")
+        self.connection.request.assert_called_once()
+        method, path, body, headers = self.connection.request.call_args.args
+        self.assertEqual((method, path), ("POST", "/api/chat"))
+        payload = json.loads(body)
+        self.assertEqual(payload["format"], ai.TagSuggestions.model_json_schema())
+        self.assertFalse(payload["think"])
+        self.assertFalse(payload["stream"])
+        self.api.assert_not_called()
+
+    def test_invalid_or_truncated_tags_preserve_saved_values(self):
+        for reason, content in [
+            ("length", '{"tags":["lists"]}'), ("stop", "bad json"),
+            ("stop", '{"tags":[]}'), ("stop", '{"tags":"lists"}'),
+        ]:
+            with self.subTest(content=content):
+                self.response.read.return_value = json.dumps({
+                    "done": True, "done_reason": reason, "message": {"content": content},
+                })
+                response = self.client.post(self.url("note_tags"), follow=True)
+                self.assertContains(response, "Please try again.")
+                self.note.refresh_from_db()
+                self.assertEqual(self.note.tags, "practice, mode")
+        self.api.assert_not_called()
+
+    def test_local_connection_error_never_returns_placeholders(self):
+        self.connection.request.side_effect = TimeoutError()
+        with self.assertRaisesMessage(ai.AIError, "Could not reach Ollama"):
+            ai.suggest_tags(self.note.body)
+
+    def test_local_text_answers_and_search(self):
+        result = SimpleNamespace(stop_reason="end_turn", content=[
+            SimpleNamespace(type="text", text="<b>Ordered items</b>")
+        ])
+        self.messages.create.return_value = result
+        runner = self.api.return_value.beta.messages.tool_runner
+        runner.return_value.until_done.return_value = result
+        for action, limit in [("note_summarize", 256), ("note_ask", 384), ("note_explain", 384)]:
+            response = self.client.post(self.url(action), {"question": "How?"}, follow=True)
+            self.assertContains(response, "&lt;b&gt;Ordered items&lt;/b&gt;")
+            options = self.messages.create.call_args.kwargs
+            self.assertEqual(options["thinking"], {"type": "disabled"})
+            self.assertEqual(options["max_tokens"], limit)
+        self.assertEqual(ai.ask_all_notes("How?"), "<b>Ordered items</b>")
+        self.assertIn("search_notes", runner.call_args.kwargs["messages"][0]["content"])
+        self.assertEqual(runner.call_args.kwargs["thinking"], {"type": "disabled"})
 
 
 class AskNotesTests(AITests):

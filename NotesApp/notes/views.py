@@ -50,7 +50,9 @@ def note_detail(request, pk):
 def note_summarize(request, pk):
     note = get_object_or_404(Note, pk=pk)
     try:
-        note.summary = ask_ai(f"Briefly summarize this note.\n<note>{note.body}</note>")
+        note.summary = ask_ai(
+            f"Briefly summarize this note.\n<note>{note.body}</note>", max_tokens=256
+        )
         note.save(update_fields=["summary"])
     except AIError as exc:
         messages.error(request, str(exc))
@@ -74,7 +76,7 @@ def note_ask(request, pk):
         answer = ask_ai(prompt)
     except AIError as exc:
         messages.error(request, str(exc))
-        return redirect("note_detail", pk=pk)
+        answer = None
     return render(request, "notes/note_detail.html", {
         "note": note, "question": question, "answer": answer,
     })
@@ -126,6 +128,8 @@ def note_edit(request, pk):
         form = NoteForm(request.POST, instance=note)
         if form.is_valid():
             form.save()
+            if "body" in form.changed_data and (note.summary or note.tags):
+                messages.warning(request, "Note saved. The saved summary or tags may be out of date.")
             return redirect("note_detail", pk=note.pk)
     else:
         form = NoteForm(instance=note)
