@@ -1,9 +1,9 @@
 from django.contrib import messages
 from django.shortcuts import get_object_or_404, redirect, render
 from django.db.models import Q
-from django.views.decorators.http import require_POST
+from django.views.decorators.http import require_http_methods, require_POST
 
-from .ai import AIError, ask_ai, suggest_tags
+from .ai import AIError, ask_ai, ask_all_notes, suggest_tags
 from .forms import NoteForm
 from .models import Note
 
@@ -22,6 +22,24 @@ def note_list(request):
         "notes/note_list.html",
         {"notes": notes, "query": query},
     )
+
+
+@require_http_methods(["GET", "POST"])
+def ask_notes(request):
+    question = request.POST.get("question", "").strip()
+    answer = None
+    if request.method == "POST":
+        if not question or len(question) > 300:
+            messages.error(request, "Enter a question of 1 to 300 characters.")
+        else:
+            try:
+                answer = ask_all_notes(question)
+            except AIError as exc:
+                messages.error(request, str(exc))
+    return render(request, "notes/ask_notes.html", {
+        "question": question, "answer": answer,
+    })
+
 
 def note_detail(request, pk):
     note = get_object_or_404(Note, pk=pk)

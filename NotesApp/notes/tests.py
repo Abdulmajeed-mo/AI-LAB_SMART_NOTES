@@ -190,3 +190,53 @@ class TagTests(AITests):
         self.assertContains(response, "incomplete")
         self.note.refresh_from_db()
         self.assertEqual(self.note.tags, "original")
+
+
+class AskNotesTests(AITests):
+    def test_page_and_practice_answer(self):
+        self.assertEqual(reverse("ask_notes"), "/ask/")
+        self.assertContains(self.client.get("/ask/"), "csrfmiddlewaretoken")
+        response = self.client.post("/ask/", {"question": "Who?"})
+        self.assertContains(response, "Practice mode")
+        self.api.assert_not_called()
+
+    @patch("notes.views.ask_all_notes", return_value="<script>bad()</script>")
+    def test_length_and_escaping(self, ask):
+        for question in ("  ", "x" * 301):
+            response = self.client.post("/ask/", {"question": question})
+            self.assertContains(response, "1 to 300")
+        ask.assert_not_called()
+        question = "<b>" + "x" * 297
+        response = self.client.post("/ask/", {"question": question})
+        ask.assert_called_once_with(question)
+        self.assertContains(response, "&lt;script&gt;")
+        self.assertContains(response, "&lt;b&gt;")
+
+    def test_search_is_read_only(self):
+        Note.objects.create(title="Ordered", body="Keep LISTS here")
+        before = list(Note.objects.values())
+        result = ai.search_notes("lists")
+        self.assertIn("Ordered\nKeep LISTS here", result)
+        self.assertIn("Lists\nLists keep items in order.", result)
+        self.assertIn("Ordered", ai.search_notes("ordered"))
+        self.assertEqual(ai.search_notes("absent"), "No matching notes.")
+        self.assertEqual(list(Note.objects.values()), before)
+
+    def test_search_limit(self):
+        for i in range(6):
+            Note.objects.create(title=str(i), body="match")
+        self.assertEqual(ai.search_notes("match").count("match"), 5)
+
+    @override_settings(AI_PRACTICE_MODE=False, AI_MODEL="test-model")
+    def test_runner_and_incomplete_answer(self):
+        runner = self.api.return_value.beta.messages.tool_runner
+        response = SimpleNamespace(stop_reason="end_turn", content=[
+            SimpleNamespace(type="text", text="Sara")
+        ])
+        runner.return_value.until_done.return_value = response
+        self.assertEqual(ai.ask_all_notes("Who?"), "Sara")
+        self.assertEqual(runner.call_args.kwargs["max_iterations"], 5)
+        self.assertIs(runner.call_args.kwargs["thread"], False)
+        response.stop_reason = "tool_use"
+        page = self.client.post("/ask/", {"question": "Who?"})
+        self.assertContains(page, "incomplete")

@@ -37,7 +37,7 @@ nav, .actions, .row, .brand {
   align-items: center;
   gap: .8rem;
 }
-nav { min-height: 76px; gap: 1rem; color: var(--paper); }
+nav { min-height: 76px; gap: 1rem; color: var(--paper); flex-wrap: wrap; }
 .icon { flex: none; }
 .brand { margin-right: auto; font: 1.75rem var(--serif); letter-spacing: -.03em; }
 .brand .icon { width: 34px; height: 34px; stroke-width: 1.45; color: var(--gold); }
@@ -209,7 +209,7 @@ article > .actions { border-bottom: 1px solid var(--line); padding-bottom: 1rem;
 .message.success { background: #edf0d6; border-color: #636036; }
 @media (max-width: 600px) {
   nav, .row { gap: .55rem; }
-  nav { min-height: 66px; flex-wrap: wrap; padding: .6rem 0; }
+  nav { min-height: 66px; justify-content: center; padding: .6rem 0; }
   .brand { font-size: 1.25rem; gap: .35rem; }
   .brand svg { width: 28px; }
   .library { padding: 0 .5rem; }

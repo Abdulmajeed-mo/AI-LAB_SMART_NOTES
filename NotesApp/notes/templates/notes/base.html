@@ -15,6 +15,7 @@
         Smart Notes
       </a>
       <a class="library" href="{% url 'note_list' %}" {% if request.resolver_match.url_name == 'note_list' %}aria-current="page"{% endif %}>{% include "notes/icon.html" with name="library" %} All notes</a>
+      <a class="library" href="{% url 'ask_notes' %}" {% if request.resolver_match.url_name == 'ask_notes' %}aria-current="page"{% endif %}>{% include "notes/icon.html" with name="chat" %} Ask My Notes</a>
       <a class="button" href="{% url 'note_create' %}" {% if request.resolver_match.url_name == 'note_create' %}aria-current="page"{% endif %}>{% include "notes/icon.html" with name="plus" %} New note</a>
     </nav>
   </header>
