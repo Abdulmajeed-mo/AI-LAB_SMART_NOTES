@@ -1,7 +1,9 @@
+from io import StringIO
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import anthropic
+from django.core.management import call_command
 from django.test import TestCase, override_settings
 from django.urls import reverse
 
@@ -92,14 +94,17 @@ class SummaryTests(AITests):
         self.api.assert_not_called()
 
     @override_settings(AI_PRACTICE_MODE=False, AI_MODEL="test-model")
-    def test_summary_uses_configured_model_and_text_blocks(self):
+    @patch("builtins.print")
+    def test_summary_uses_configured_model_and_text_blocks(self, output):
         self.messages.create.return_value = SimpleNamespace(
+            usage=SimpleNamespace(input_tokens=300, output_tokens=100),
             stop_reason="end_turn",
             content=[SimpleNamespace(type="text", text="Ordered items.")],
         )
         self.client.post(self.url("note_summarize"))
         self.note.refresh_from_db()
         self.assertEqual(self.note.summary, "Ordered items.")
+        output.assert_called_once_with("AI tokens: 300 input, 100 output")
         self.assertEqual(self.messages.create.call_args.kwargs["model"], "test-model")
 
 
@@ -240,3 +245,75 @@ class AskNotesTests(AITests):
         response.stop_reason = "tool_use"
         page = self.client.post("/ask/", {"question": "Who?"})
         self.assertContains(page, "incomplete")
+
+
+class EvaluationTests(AITests):
+    def test_practice_skips_evaluation(self):
+        output = StringIO()
+        call_command("check_ai", stdout=output)
+        self.assertIn("configured real model", output.getvalue())
+        self.assertNotIn("PASS", output.getvalue())
+        self.api.assert_not_called()
+
+    @override_settings(AI_PRACTICE_MODE=False)
+    @patch("notes.management.commands.check_ai.ask_all_notes")
+    def test_evaluation_results(self, ask):
+        ask.side_effect = [
+            "SARA", "20 March", "forget", "The notes do not say.", "Omar", ai.AIError("Busy")
+        ]
+        output = StringIO()
+        call_command("check_ai", stdout=output)
+        report = output.getvalue()
+        self.assertIn("PASS Who", report)
+        self.assertIn("FAIL Which", report)
+        self.assertIn("Answer: forget", report)
+        self.assertIn("Error: Busy", report)
+        self.assertIn("Passed 4/6", report)
+
+
+class ExplainTests(AITests):
+    fixtures = ["sample_notes"]
+
+    def test_practice_explanation_keeps_note(self):
+        url = self.url("note_explain")
+        self.assertEqual(url, f"/{self.note.pk}/explain/")
+        before = Note.objects.values().get(pk=self.note.pk)
+        response = self.client.post(url)
+        self.assertContains(response, "Simple explanation")
+        self.assertContains(response, "Practice mode")
+        self.assertEqual(Note.objects.values().get(pk=self.note.pk), before)
+        self.api.assert_not_called()
+
+    @patch("notes.views.ask_ai", side_effect=ai.AIError("Please try again."))
+    def test_post_only_and_errors(self, ask):
+        url = self.url("note_explain")
+        self.assertEqual(self.client.get(url).status_code, 405)
+        self.assertEqual(self.client.post("/999/explain/").status_code, 404)
+        ask.assert_not_called()
+        self.assertContains(self.client.post(url, follow=True), "Please try again.")
+
+    @patch("notes.views.ask_ai", return_value="<script>bad()</script>")
+    def test_short_and_long_notes(self, ask):
+        for body in ("Hi", "Long sentence. " * 1000):
+            self.note.body = body
+            self.note.save()
+            response = self.client.post(self.url("note_explain"))
+            prompt = ask.call_args.args[0]
+            self.assertIn("10-year-old", prompt)
+            self.assertIn(body, prompt)
+            self.assertContains(response, "&lt;script&gt;")
+            self.assertNotContains(response, "<script>")
+
+    @patch("notes.views.ask_ai")
+    def test_sample_explanations(self, ask):
+        cases = [
+            (1, "Use a key to find a value in a dictionary."),
+            (2, "Django sends a 404 page when no URL matches."),
+            (3, "Sara will design the home page. The first version is due on 20 March."),
+        ]
+        for pk, explanation in cases:
+            with self.subTest(pk=pk):
+                ask.return_value = explanation
+                response = self.client.post(reverse("note_explain", args=[pk]))
+                self.assertIn(Note.objects.get(pk=pk).body, ask.call_args.args[0])
+                self.assertContains(response, explanation)

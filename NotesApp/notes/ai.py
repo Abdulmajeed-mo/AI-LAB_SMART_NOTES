@@ -50,7 +50,11 @@ def ask_ai(prompt):
             max_tokens=512,
             messages=[{"role": "user", "content": prompt}],
         )
-        return get_text(response)
+        answer = get_text(response)
+        usage = getattr(response, "usage", None)
+        if usage is not None:
+            print(f"AI tokens: {usage.input_tokens} input, {usage.output_tokens} output")
+        return answer
 
 
 def search_notes(word: str) -> str:
